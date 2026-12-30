@@ -28,7 +28,7 @@ const SLIDE_MS = 3000;   // how long each photo stays at the top of the page
 const SLIDE_LIMIT = 10;  // photos used per visit, picked at random
 const SHOW_POPUP = true; // the "This week" popup, web only. Set to false to turn it off
 const PHONE = '(max-width: 820px)'; // up to this width people get the phone design
-const TOP_SKIP = 10;     // phone: tall photos are shown from this % below their top edge, so heads aren't cut
+const TOP_SKIP = 30;     // phone: tall photos are shown from this % below their top edge, so heads aren't cut
 const HOLD_MS = 220;     // phone: how long a still finger must rest before a card grows
 
 /* ── Gallery loading ── */
