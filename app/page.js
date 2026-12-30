@@ -1084,12 +1084,16 @@ export default function App() {
         @keyframes tamfade{from{opacity:0}to{opacity:1}}
         @keyframes tampop{from{opacity:0;transform:translateY(24px)}to{opacity:1;transform:none}}
 
-                /* Desktop: use the full screen width, 40px from each edge */
+        /* Logo as the second line of the headline. 1.4em makes "3AM" as tall as the month */
+        .tam .h1line{display:block}
+        .tam .h1logo{display:block;height:1.4em;width:auto;max-width:100%;object-fit:contain;object-position:left;margin-top:.02em;filter:url(#logo-on-white)}
+
+        /* Desktop: use the full screen width, 40px from each edge */
         @media (min-width:1025px){
           .tam{--edge:calc(max(0px, (100vw - 1720px) / 2) + 40px)}
           .tam .wrap{max-width:none;padding-left:var(--edge);padding-right:var(--edge)}
           .tam .herotxt{padding:32px 40px 32px var(--edge)}
-          .tam h1{font-size:clamp(76px,min(9.2vw,17.5vh),168px)}
+          .tam h1{font-size:clamp(72px,min(8.4vw,15.5vh),150px)}
           .tam .lede{font-size:19px}
           .tam .films{padding-left:var(--edge);padding-right:var(--edge)}
           .tam .films .h2,.tam .filmrow{max-width:none}
@@ -1198,7 +1202,16 @@ export default function App() {
         <section className={`hero ${showPhotos ? 'withpics' : ''}`}>
           <div className="herotxt">
             <p className="tagline">Some ideas are too good to sleep on.</p>
-            <h1>{headMonth} at <span className="brand">3 AM</span></h1>
+            <h1>
+              <span className="h1line">{headMonth} at</span>
+              {/* Uses the white logo file, with white turned black and the pink kept */}
+              <svg width="0" height="0" style={{ position: 'absolute' }} aria-hidden="true">
+                <filter id="logo-on-white" colorInterpolationFilters="sRGB">
+                  <feColorMatrix type="matrix" values="1 -1 0 0 0  0 0 0 0 0  0 -1 1 0 0  1 0 0 1 -1" />
+                </filter>
+              </svg>
+              <img className="h1logo" src="/images/white_logo.png" alt="3 AM Ideas" />
+            </h1>
             <p className="lede">A creative community in Bangalore for people who want to make things, meet people and chase ideas.</p>
 
             {isLoading && <div className="nextwrap"><div className="next wait"><Loader /></div></div>}
