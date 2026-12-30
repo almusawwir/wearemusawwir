@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import Papa from 'papaparse';
@@ -26,7 +26,9 @@ const FILMS = [
 
 const SLIDE_MS = 3000;   // how long each photo stays at the top of the page
 const SLIDE_LIMIT = 10;  // photos used per visit, picked at random
-const SHOW_POPUP = true; // the "This week" popup. Set to false to turn it off
+const SHOW_POPUP = true; // the "This week" popup, web only. Set to false to turn it off
+const PHONE = '(max-width: 820px)'; // up to this width people get the phone design
+const HOLD_MS = 220;     // phone: how long a still finger must rest before a card grows
 
 /* ── Gallery loading ── */
 const GALLERY_EAGER = 3;      // photos loaded as soon as the gallery is near
@@ -305,6 +307,132 @@ function HeroPhotos({ files, paused }) {
   );
 }
 
+/* Where the main button goes. Free events with a form open the form directly,
+   everything else opens the event page first. */
+function bookHref(event, s) {
+  const page = `/event/${event.id.trim()}`;
+  const form = (event.form_link || '').trim();
+  if (!isFree(event) || !/^https?:\/\//i.test(form) || POPUP_SKIP.includes(s.code)) return page;
+  if (/3amideas\.club/i.test(form) && !/[?&]event=/i.test(form)) {
+    return `${form}${form.includes('?') ? '&' : '?'}event=${encodeURIComponent(event.id.trim())}`;
+  }
+  return form;
+}
+function PriceTag({ event }) {
+  const p = priceText(event);
+  return p.startsWith('From ') ? <><small>From</small> {p.slice(5)}</> : p;
+}
+
+/* PHONE ONLY: the three events at the top. One is big, the others are rows.
+   A finger moving or resting on a row makes it grow and the big one shrink,
+   like hover on a computer. A quick tap opens the event page. */
+function PhoneEvents({ items, photos, photosDone, paused }) {
+  const [openId, setOpenId] = useState(null);
+  const [showBar, setShowBar] = useState(false);
+  const boxRef = useRef(null);
+  const holdTimer = useRef(null);
+  const grew = useRef(false);
+  const openIndex = Math.max(0, items.findIndex(x => x.event.id === openId));
+  const current = items[openIndex];
+
+  // Share the gallery out, so each card shows different people
+  const sets = useMemo(() => {
+    const list = [...photos];
+    for (let i = list.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [list[i], list[j]] = [list[j], list[i]];
+    }
+    return [0, 1, 2].map(n => (list.length >= 6 ? list.filter((_, i) => i % 3 === n) : list));
+  }, [photos]);
+
+  const grow = (i) => {
+    clearTimeout(holdTimer.current);
+    if (i === openIndex) return;
+    grew.current = true;
+    setOpenId(items[i].event.id);
+  };
+  useEffect(() => () => clearTimeout(holdTimer.current), []);
+
+  // The booking bar appears when the big card's button is off screen
+  useEffect(() => {
+    let ticking = false;
+    const check = () => {
+      ticking = false;
+      const btn = boxRef.current && boxRef.current.querySelector('.pmev.open .pmgo');
+      if (!btn) return;
+      const b = btn.getBoundingClientRect();
+      const visible = b.bottom > 60 && b.top < window.innerHeight - 20;
+      setShowBar(!visible && window.scrollY > 80);
+    };
+    const onScroll = () => { if (!ticking) { ticking = true; requestAnimationFrame(check); } };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    const settle = setTimeout(check, 450);
+    return () => { window.removeEventListener('scroll', onScroll); clearTimeout(settle); };
+  }, [openId]);
+
+  return (
+    <>
+      <div className="pmevs" ref={boxRef}>
+        {items.map((x, i) => {
+          const { event, day, s } = x;
+          const open = i === openIndex;
+          const page = `/event/${event.id.trim()}`;
+          const time = (event.time || '').trim();
+          const place = (event.location_main || '').trim();
+          const startTime = time.split(/\s*(?:–|—|-|\bto\b)\s*/i)[0];
+          const label = i === 0 ? nextUpLabel(day)
+            : new Intl.DateTimeFormat('en-IN', { weekday: 'long', day: 'numeric', month: 'short' }).format(day);
+          const hasPhotos = !photosDone || photos.length > 0;
+          return (
+            <article className={`pmev ${open ? 'open' : ''}`} key={event.id}
+                     onTouchStart={() => { grew.current = false; clearTimeout(holdTimer.current); holdTimer.current = setTimeout(() => grow(i), HOLD_MS); }}
+                     onTouchMove={() => grow(i)}
+                     onTouchEnd={() => clearTimeout(holdTimer.current)}
+                     onTouchCancel={() => clearTimeout(holdTimer.current)}
+                     onPointerEnter={(e) => { if (e.pointerType === 'mouse') { grow(i); grew.current = false; } }}
+                     onContextMenu={(e) => e.preventDefault()}
+                     onClickCapture={(e) => { if (grew.current) { grew.current = false; e.preventDefault(); e.stopPropagation(); } }}>
+              <div className="pmfold pmshut">
+                <div>
+                  <Link className="pmrow" href={page} draggable={false}>
+                    <span className="pmday">{day.getDate()}<small>{new Intl.DateTimeFormat('en-IN', { month: 'short' }).format(day)}</small></span>
+                    <span className="pminfo"><b>{event.title}</b><span>{[startTime, place].filter(Boolean).join(' · ')}</span></span>
+                    <span className="pmprice"><span><PriceTag event={event} /></span> <i aria-hidden="true">→</i></span>
+                  </Link>
+                </div>
+              </div>
+              <div className="pmfold pmfull">
+                <div>
+                  {hasPhotos && (
+                    <div className="pmpic">
+                      <HeroPhotos files={sets[i % 3]} paused={paused || !open} />
+                      <Link className="pmpiclink" href={page} tabIndex={-1} aria-hidden="true" draggable={false} />
+                      <span className="pmlabel">{label}</span>
+                    </div>
+                  )}
+                  <div className="pmbody">
+                    {!hasPhotos && <span className="pmlabel">{label}</span>}
+                    <Link className="pmtitle" href={page} draggable={false}>
+                      <b>{event.title}</b><span><PriceTag event={event} /></span>
+                    </Link>
+                    {event.tagline && event.tagline.trim() && <p>{event.tagline.trim()}</p>}
+                    <p className="pmwhen">{[formatDay(day), time, place].filter(Boolean).join(' · ')}</p>
+                    <Link className="pmgo" href={bookHref(event, s)} draggable={false}>{event.button_text || s.cta}</Link>
+                  </div>
+                </div>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+      <div className={`pmbar ${showBar && !paused ? 'show' : ''}`}>
+        <div><b>{current.event.title}</b><span>{formatDay(current.day)} · {priceText(current.event)}</span></div>
+        <Link href={bookHref(current.event, current.s)}>{current.event.button_text || current.s.cta}</Link>
+      </div>
+    </>
+  );
+}
+
 /* One YouTube film. Shows only a picture until it's tapped, so YouTube
    doesn't slow the page down for people who never press play. */
 function Film({ film, index }) {
@@ -439,6 +567,7 @@ export default function App() {
   const [isLoading, setIsLoading] = useState(true);
   const [galleryImages, setGalleryImages] = useState([]);
   const [galleryDone, setGalleryDone] = useState(false);
+  const [isPhone, setIsPhone] = useState(null);  // null until we know the screen size
   const [month, setMonth] = useState('This month');
   const [clock, setClock] = useState(null);
   const [fallback, setFallback] = useState(null);
@@ -454,6 +583,15 @@ export default function App() {
   const setRef = (el) => {
     if (el && !revealRefs.current.includes(el)) revealRefs.current.push(el);
   };
+
+  // Phone and web are two separate designs
+  useEffect(() => {
+    const mq = window.matchMedia(PHONE);
+    const set = () => setIsPhone(mq.matches);
+    set();
+    mq.addEventListener('change', set);
+    return () => mq.removeEventListener('change', set);
+  }, []);
 
   // Events from the sheet + gallery images
   useEffect(() => {
@@ -585,7 +723,7 @@ export default function App() {
 
   // This-week popup, once per session per event. ?popup=1 forces it for testing.
   useEffect(() => {
-    if (!SHOW_POPUP || isLoading || !events.length) return;
+    if (!SHOW_POPUP || isLoading || !events.length || window.matchMedia(PHONE).matches) return;
     const pick = pickPopupEvent(events);
     if (!pick) return;
 
@@ -686,6 +824,14 @@ export default function App() {
     .filter(Boolean)
     .slice(0, 2)
     .sort((a, b) => a.day - b.day);
+  // Phone: three events at the top, then every event in the sideways scroll,
+  // starting with the ones not shown at the top
+  const topThree = nextUp ? [nextUp, ...dateBoxes] : [];
+  dated.forEach(x => { if (topThree.length < 3 && !topThree.includes(x)) topThree.push(x); });
+  topThree.sort((a, b) => a.day - b.day);
+  const topIds = topThree.map(x => x.event.id);
+  const notOnTop = upcoming.filter(e => !topIds.includes(e.id));
+  const moreEvents = notOnTop.length ? [...notOnTop, ...topThree.map(x => x.event)] : [];
   // The headline follows the next event's month, not today's
   const headMonth = nextUp ? new Intl.DateTimeFormat('en-IN', { month: 'long' }).format(nextUp.day) : month;
   const showPhotos = !galleryDone || galleryImages.length > 0;
@@ -753,7 +899,7 @@ export default function App() {
   };
 
   /* One card layout for both real events and extra cards */
-  const renderCard = ({ key, href, external, s, format, title, desc, date, time, price, cta, delay }) => {
+  const renderCard = ({ key, href, external, s, format, title, desc, date, time, place, price, cta, delay }) => {
     const hasBadge = s.badgeType !== 'none' && s.badge;
     const className = `card t-${s.theme} ${s.faded ? 'faded' : ''} ${hasBadge ? 'hasbadge' : ''}`;
     const inner = (
@@ -764,6 +910,7 @@ export default function App() {
           <span className="format">{format}</span>
           <span className="name">{title}</span>
           {desc && <span className="desc">{desc}</span>}
+          {place && <span className="place">{place}</span>}
           <div className="meta">
             <div><span>Date</span><b>{date}</b>{time && <small>{time}</small>}</div>
             <div><span>Price</span><b>{price}</b></div>
@@ -779,6 +926,31 @@ export default function App() {
       <Link key={key} href={href} className={className} style={style}>{inner}</Link>
     );
   };
+
+  const eventCard = (event, i, extra = {}) => {
+    const s = parseStatus(event.status);
+    return renderCard({
+      key: event.id || i,
+      href: `/event/${event.id.trim()}`,
+      external: false,
+      s,
+      format: getFormatLabel(event),
+      title: event.title,
+      desc: truncate(event.tagline || event.description, extra.descMax),
+      date: formatDate(event.date),
+      time: (event.time || '').trim(),
+      price: priceText(event),
+      cta: event.button_text || s.cta,
+      delay: i * 80,
+      place: extra.place,
+    });
+  };
+  const fillerCards = () => fillers.map((c, i) => renderCard({
+    ...c,
+    external: true,
+    s: parseStatus(c.status),
+    delay: (homeEvents.length + i) * 80,
+  }));
 
   return (
     <div className="tam">
@@ -1168,6 +1340,79 @@ export default function App() {
           .tam .card.hasbadge .card-body{padding-top:42px}
         }
 
+        /* ══ PHONE ONLY ══ */
+        .tam .pm{display:none}
+        @media (max-width:820px){
+          .tam .hero,.tam #event{display:none}
+          .tam .pm{display:block;padding-bottom:30px}
+          .tam .pmhead{padding:16px 16px 12px}
+          .tam .pmhead h1{font-size:clamp(34px,10.4vw,60px);line-height:1;margin:0}
+          .tam .pmhead p{margin:5px 0 0;font-size:15px;line-height:1.4}
+          .tam .pmwait{position:relative;height:334px;margin:0 16px;border:2px dashed #d4d4d4}
+          .tam .pmnote{margin:0 16px 14px;font-size:15px;color:var(--grey)}
+
+          .tam .pmevs{overflow-anchor:none}
+          .tam .pmev{margin:0 16px 10px;border:2px solid var(--black);background:var(--white);
+            -webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+          .tam .pmev a{text-decoration:none;-webkit-tap-highlight-color:transparent}
+          .tam .pmfold{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows .38s cubic-bezier(.33,1,.68,1),opacity .25s ease}
+          .tam .pmfold > div{overflow:hidden;min-height:0;min-width:0;visibility:hidden;transition:visibility .38s}
+          .tam .pmev:not(.open) .pmshut,.tam .pmev.open .pmfull{grid-template-rows:1fr;opacity:1}
+          .tam .pmev:not(.open) .pmshut > div,.tam .pmev.open .pmfull > div{visibility:visible}
+
+          .tam .pmrow{display:flex;align-items:center;gap:12px;min-height:68px;padding-right:12px}
+          .tam .pmday{align-self:stretch;flex:0 0 62px;background:var(--black);color:var(--white);display:flex;flex-direction:column;align-items:center;justify-content:center;
+            font-family:var(--display);font-weight:900;font-size:27px;line-height:1}
+          .tam .pmday small{font-family:var(--body);font-weight:600;font-size:13px;margin-top:3px}
+          .tam .pminfo{flex:1 1 auto;min-width:0;padding:8px 0}
+          .tam .pminfo b{display:block;font-family:var(--display);font-weight:900;font-size:23px;line-height:1.08;word-break:break-word}
+          .tam .pminfo span{display:block;font-size:14px;line-height:1.35;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+          .tam .pmprice{flex:0 0 auto;display:flex;align-items:center;gap:7px;font-weight:600;font-size:16px;line-height:1.1;text-align:right}
+          .tam .pmprice small{display:block;font-size:12px;font-weight:500}
+          .tam .pmprice i{font-style:normal}
+
+          .tam .pmpic{position:relative;border-bottom:2px solid var(--black)}
+          .tam .pmpic .hp{aspect-ratio:auto;height:clamp(140px,22vh,190px);border:0}
+          .tam .pmpic .hs-btn{left:auto;right:8px;top:8px;bottom:auto;z-index:5}
+          .tam .pmpiclink{position:absolute;inset:0;z-index:4}
+          .tam .pmlabel{display:inline-block;font-size:14px;font-weight:600}
+          .tam .pmpic .pmlabel{position:absolute;left:0;bottom:0;z-index:4;background:var(--white);padding:5px 12px;pointer-events:none}
+          .tam .pmbody{padding:12px 14px 14px}
+          .tam .pmtitle{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font-family:var(--display);font-weight:900;font-size:36px;line-height:1.02}
+          .tam .pmtitle b{font-weight:900;word-break:break-word;min-width:0}
+          .tam .pmtitle span{flex:0 0 auto;color:var(--pink)}
+          .tam .pmtitle small{font-family:var(--body);font-weight:600;font-size:13px}
+          .tam .pmbody p{margin:4px 0 0;font-size:15.5px;line-height:1.4}
+          .tam .pmbody .pmwhen{font-weight:600}
+          .tam .pmgo{display:block;margin-top:12px;padding:13px;text-align:center;background:var(--pink);color:var(--white);font-weight:600;font-size:17px}
+
+          .tam .pmbar{position:fixed;left:0;right:0;bottom:0;z-index:70;background:var(--white);border-top:3px solid var(--black);
+            display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 16px calc(10px + env(safe-area-inset-bottom,0px));
+            transform:translateY(110%);visibility:hidden;transition:transform .25s ease,visibility .25s}
+          .tam .pmbar.show{transform:none;visibility:visible}
+          .tam .pmbar div{min-width:0}
+          .tam .pmbar b{display:block;font-family:var(--display);font-weight:900;font-size:24px;line-height:1.05;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+          .tam .pmbar span{display:block;font-size:13.5px;line-height:1.3}
+          .tam .pmbar a{flex:0 0 auto;padding:13px 18px;background:var(--pink);color:var(--white);font-weight:600;font-size:15.5px;text-decoration:none}
+
+          .tam .pmmore{padding-top:22px}
+          .tam .pmmorehead{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:0 16px;margin-bottom:14px}
+          .tam .pmmorehead a,.tam .pmall{font-weight:600;font-size:15px;text-underline-offset:3px;white-space:nowrap}
+          .tam .pmall{display:block;text-align:center;padding:14px 16px 0}
+          .tam .pmstrip{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x proximity;padding:4px 16px 6px;scroll-padding:0 16px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+          .tam .pmstrip::-webkit-scrollbar{display:none}
+          .tam .pmstrip .card{flex:0 0 212px;height:auto;scroll-snap-align:start}
+          .tam .pmstrip .place{font-size:13px;margin-top:10px}
+          .tam .pmstrip .meta{margin-top:8px}
+          .tam .pmend{flex:0 0 140px;border:2px solid var(--black);display:flex;align-items:center;justify-content:center;text-align:center;padding:12px;
+            font-family:var(--display);font-weight:900;font-size:26px;line-height:1.1;text-decoration:none;scroll-snap-align:start}
+          .tam .pmfill{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:6px 16px 0}
+          .tam footer{padding-bottom:calc(110px + env(safe-area-inset-bottom,0px))}
+        }
+        @media (max-width:820px) and (prefers-reduced-motion:reduce){
+          .tam .pmfold,.tam .pmfold > div,.tam .pmbar{transition:none}
+        }
+
         @media (prefers-reduced-motion:reduce){
           html{scroll-behavior:auto}
           .tam .reveal{opacity:1;transform:none;transition:none}
@@ -1199,6 +1444,39 @@ export default function App() {
       </header>
 
       <main>
+        {/* ── PHONE ONLY: book first ── */}
+        <section className="pm" aria-label="Upcoming events">
+          <div className="pmhead">
+            <h1>{headMonth} at <span className="brand">3 AM</span></h1>
+            <p>Meet people. Make things. Come alone, it&apos;s fine.</p>
+          </div>
+          {(isLoading || isPhone === null) && <div className="pmwait"><Loader /></div>}
+          {!isLoading && isPhone && (
+            <>
+              {topThree.length > 0 && (
+                <PhoneEvents items={topThree} photos={galleryImages} photosDone={galleryDone} paused={anyOverlay} />
+              )}
+              {upcoming.length === 0 && (
+                <p className="pmnote">Nothing booked yet. Here&apos;s what&apos;s coming up next.</p>
+              )}
+              {fillers.length > 0 && <div className="pmfill">{fillerCards()}</div>}
+              {moreEvents.length > 0 ? (
+                <div className="pmmore">
+                  <div className="pmmorehead">
+                    <h2 className="h2">More at <span className="brand">3 AM</span></h2>
+                    <Link href="/event">See all {upcoming.length}</Link>
+                  </div>
+                  <div className="pmstrip">
+                    {moreEvents.map((e, i) => eventCard(e, i, { place: (e.location_main || '').trim(), descMax: 60 }))}
+                    <Link className="pmend" href="/event">See all events →</Link>
+                  </div>
+                </div>
+              ) : <Link className="pmall" href="/event">See all events</Link>}
+            </>
+          )}
+        </section>
+
+        {/* ── WEB ONLY: headline and photos side by side ── */}
         <section className={`hero ${showPhotos ? 'withpics' : ''}`}>
           <div className="herotxt">
             <p className="tagline">Some ideas are too good to sleep on.</p>
@@ -1242,7 +1520,9 @@ export default function App() {
               </div>
             )}
           </div>
-          {showPhotos && <HeroPhotos files={galleryImages} paused={anyOverlay} />}
+          {showPhotos && (isPhone === false
+            ? <HeroPhotos files={galleryImages} paused={anyOverlay} />
+            : <div className="hp" />)}
         </section>
 
         <section id="event" aria-label="Upcoming events">
@@ -1265,29 +1545,8 @@ export default function App() {
                   <p className="fallnote">Nothing booked yet. Here&apos;s what&apos;s coming up next.</p>
                 )}
                 <div className="events">
-                  {homeEvents.map((event, i) => {
-                    const s = parseStatus(event.status);
-                    return renderCard({
-                      key: event.id || i,
-                      href: `/event/${event.id.trim()}`,
-                      external: false,
-                      s,
-                      format: getFormatLabel(event),
-                      title: event.title,
-                      desc: truncate(event.tagline || event.description),
-                      date: formatDate(event.date),
-                      time: (event.time || '').trim(),
-                      price: priceText(event),
-                      cta: event.button_text || s.cta,
-                      delay: i * 80,
-                    });
-                  })}
-                  {fillers.map((c, i) => renderCard({
-                    ...c,
-                    external: true,
-                    s: parseStatus(c.status),
-                    delay: (homeEvents.length + i) * 80,
-                  }))}
+                  {homeEvents.map((event, i) => eventCard(event, i))}
+                  {fillerCards()}
                 </div>
                 {hiddenCount > 0 && (
                   <div className="more">
