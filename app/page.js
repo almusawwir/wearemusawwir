@@ -28,6 +28,7 @@ const SLIDE_MS = 3000;   // how long each photo stays at the top of the page
 const SLIDE_LIMIT = 10;  // photos used per visit, picked at random
 const SHOW_POPUP = true; // the "This week" popup, web only. Set to false to turn it off
 const PHONE = '(max-width: 820px)'; // up to this width people get the phone design
+const TOP_SKIP = 10;     // phone: tall photos are shown from this % below their top edge, so heads aren't cut
 const HOLD_MS = 220;     // phone: how long a still finger must rest before a card grows
 
 /* ── Gallery loading ── */
@@ -223,7 +224,7 @@ function LazyShot({ filename, index, total, active, rootRef, onOpen }) {
 /* Top of the page: gallery photos in random order, fading up one after another.
    Only the photo on show and the next one are downloaded. It rests while it's
    off screen, and stays on one photo if the visitor has turned off animations. */
-function HeroPhotos({ files, paused }) {
+function HeroPhotos({ files, paused, keepFaces }) {
   const boxRef = useRef(null);
   const shownAt = useRef(0);
   const [order, setOrder] = useState([]);
@@ -276,7 +277,17 @@ function HeroPhotos({ files, paused }) {
     return () => clearTimeout(id);
   }, [running, curReady, curBad, nextReady, cur, next]);
 
-  const onReady = (i) => {
+  // Where to crop: start TOP_SKIP% down the photo. Photos that barely
+  // need cropping stay centred.
+  const [focus, setFocus] = useState({});
+  const onReady = (i, img) => {
+    const box = boxRef.current;
+    if (keepFaces && box && img && img.naturalWidth && box.clientWidth) {
+      const fullHeight = (box.clientWidth * img.naturalHeight) / img.naturalWidth;
+      const extra = fullHeight - box.clientHeight;
+      const y = extra > 0 ? Math.min(50, (TOP_SKIP * fullHeight) / extra) : 50;
+      setFocus(o => ({ ...o, [i]: `50% ${y.toFixed(1)}%` }));
+    }
     if (!shownAt.current) shownAt.current = Date.now();
     setReady(o => (o[i] ? o : { ...o, [i]: true }));
   };
@@ -291,8 +302,9 @@ function HeroPhotos({ files, paused }) {
         <div key={order[i]} aria-hidden={i !== cur}
              className={`hs ${i === cur && ready[i] ? 'now' : i === prev ? 'was' : ''} ${i === cur && prev !== null ? 'in' : ''}`}>
           <Image src={`/images/home/${order[i]}`} alt={i === cur ? 'People at a 3 AM Ideas event' : ''} fill quality={80}
-                 loading="eager" sizes="(max-width: 1023px) 100vw, 70vw" style={{ objectFit: 'cover' }}
-                 onLoad={() => onReady(i)} onError={() => setBad(o => ({ ...o, [i]: true }))} />
+                 loading="eager" sizes="(max-width: 1023px) 100vw, 70vw"
+                 style={{ objectFit: 'cover', objectPosition: focus[i] || '50% 50%' }}
+                 onLoad={(e) => onReady(i, e.currentTarget)} onError={() => setBad(o => ({ ...o, [i]: true }))} />
         </div>
       ))}
       {canMove && curReady && (
@@ -405,7 +417,7 @@ function PhoneEvents({ items, photos, photosDone, paused }) {
                 <div>
                   {hasPhotos && (
                     <div className="pmpic">
-                      <HeroPhotos files={sets[i % 3]} paused={paused || !open} />
+                      <HeroPhotos files={sets[i % 3]} paused={paused || !open} keepFaces />
                       <Link className="pmpiclink" href={page} tabIndex={-1} aria-hidden="true" draggable={false} />
                       <span className="pmlabel">{label}</span>
                     </div>
