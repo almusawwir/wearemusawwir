@@ -1084,6 +1084,18 @@ export default function App() {
         @keyframes tamfade{from{opacity:0}to{opacity:1}}
         @keyframes tampop{from{opacity:0;transform:translateY(24px)}to{opacity:1;transform:none}}
 
+                /* Desktop: use the full screen width, 40px from each edge */
+        @media (min-width:1025px){
+          .tam{--edge:calc(max(0px, (100vw - 1720px) / 2) + 40px)}
+          .tam .wrap{max-width:none;padding-left:var(--edge);padding-right:var(--edge)}
+          .tam .herotxt{padding:32px 40px 32px var(--edge)}
+          .tam h1{font-size:clamp(76px,min(9.2vw,17.5vh),168px)}
+          .tam .lede{font-size:19px}
+          .tam .films{padding-left:var(--edge);padding-right:var(--edge)}
+          .tam .films .h2,.tam .filmrow{max-width:none}
+          .tam .strip{padding-left:var(--edge);padding-right:var(--edge);scroll-padding:0 var(--edge)}
+        }
+
         @media (max-width:1024px){ .tam .name{font-size:30px} }
 
         @media (max-width:820px){
