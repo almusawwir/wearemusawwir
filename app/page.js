@@ -8,9 +8,25 @@ import { parseStatus } from './lib/eventStyles';
 
 const CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vTSSCmEDqxpPn1OEzXR3geUaynoeGhrswVO5xf8zKETC8xOq1oimP1SiapOAsSPY_nEMTHoDeacTgKC/pub?gid=0&single=true&output=csv";
 const WHATSAPP_URL = "https://chat.whatsapp.com/B68V6Q62HZPHHsGMG0t4jP";
+const INSTAGRAM_URL = "";   // paste your Instagram profile link here. Empty = no Instagram button
 const TZ = "Asia/Kolkata";
 const DESC_MAX = 30;
 const HOME_LIMIT = 4;
+
+/* ── Films (YouTube) ──
+   id    = the part after youtu.be/ or /shorts/ in the link
+   title = shown under the film. Leave '' to show no title
+   tall  = true for Shorts (vertical), false for normal videos
+   Delete a line to remove a film. An empty list hides the whole section. */
+const FILMS = [
+  { id: 'p0rFBk-1q5A', title: '', tall: false },
+  { id: '8lgvRIt0Gzo', title: '', tall: false },
+  { id: '6O75_KBGmWk', title: '', tall: true },
+];
+
+const SLIDE_MS = 3000;   // how long each photo stays at the top of the page
+const SLIDE_LIMIT = 10;  // photos used per visit, picked at random
+const SHOW_POPUP = true; // the "This week" popup. Set to false to turn it off
 
 /* ── Gallery loading ── */
 const GALLERY_EAGER = 3;      // photos loaded as soon as the gallery is near
@@ -88,6 +104,28 @@ function isPastEvent(event) {
   if (parseStatus(event.status).code === 'PAST') return true;
   const d = parseEventDate(event.date);
   return d ? d < todayIST() : false; // no date = keep it (TBA events stay)
+}
+
+/* ── Next event box + the two small date boxes under it ── */
+const DATE_BOXES = ['BCC', 'ODC', 'Tamasha'];   // order of preference; two are shown
+
+function eventKind(event) {
+  const id = (event.id || '').trim().toLowerCase();
+  const title = (event.title || '').toLowerCase();
+  if (id.startsWith('bcc') || title.includes('broken camera')) return 'BCC';
+  if (id.startsWith('odc') || title.includes('one day crew')) return 'ODC';
+  if (id.startsWith('tamasha') || title.includes('tamasha')) return 'Tamasha';
+  return '';
+}
+function shortDay(d) {
+  return new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' }).format(d);
+}
+function nextUpLabel(d) {
+  const days = Math.round((d - todayIST()) / 86400000);
+  if (days <= 0) return 'Next up: today';
+  if (days === 1) return 'Next up: tomorrow';
+  if (days < 7) return `Next up: this ${new Intl.DateTimeFormat('en-IN', { weekday: 'long' }).format(d)}`;
+  return 'Next up';
 }
 
 /* ── Cards ── */
@@ -180,6 +218,120 @@ function LazyShot({ filename, index, total, active, rootRef, onOpen }) {
   );
 }
 
+/* Top of the page: gallery photos in random order, fading up one after another.
+   Only the photo on show and the next one are downloaded. It rests while it's
+   off screen, and stays on one photo if the visitor has turned off animations. */
+function HeroPhotos({ files, paused }) {
+  const boxRef = useRef(null);
+  const shownAt = useRef(0);
+  const [order, setOrder] = useState([]);
+  const [pos, setPos] = useState({ cur: 0, prev: null });
+  const [ready, setReady] = useState({});
+  const [bad, setBad] = useState({});
+  const [stopped, setStopped] = useState(false);
+  const [still, setStill] = useState(false);
+  const [inView, setInView] = useState(true);
+
+  useEffect(() => {
+    const list = [...files];
+    for (let i = list.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [list[i], list[j]] = [list[j], list[i]];
+    }
+    setOrder(list.slice(0, SLIDE_LIMIT));
+    setStill(window.matchMedia('(prefers-reduced-motion:reduce)').matches);
+  }, [files]);
+
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    const io = new IntersectionObserver(([e]) => setInView(e.isIntersecting));
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+
+  const { cur, prev } = pos;
+  let next = cur;
+  for (let i = 1; i < order.length; i++) {
+    const n = (cur + i) % order.length;
+    if (!bad[n]) { next = n; break; }
+  }
+  const canMove = !still && next !== cur;
+  const curReady = !!ready[cur];
+  const curBad = !!bad[cur];
+  const nextReady = !!ready[next];
+  const running = canMove && !stopped && !paused && inView;
+
+  // Moves on only when the next photo has loaded, so there's never a blank
+  useEffect(() => {
+    if (curBad && next !== cur) { setPos({ cur: next, prev: null }); return; }
+    if (!running || !curReady || !nextReady) return;
+    const wait = Math.max(0, SLIDE_MS - (Date.now() - shownAt.current));
+    const id = setTimeout(() => {
+      shownAt.current = Date.now();
+      setPos({ cur: next, prev: cur });
+    }, wait);
+    return () => clearTimeout(id);
+  }, [running, curReady, curBad, nextReady, cur, next]);
+
+  const onReady = (i) => {
+    if (!shownAt.current) shownAt.current = Date.now();
+    setReady(o => (o[i] ? o : { ...o, [i]: true }));
+  };
+  const layers = order.length
+    ? [...new Set([prev, cur, canMove && curReady ? next : null])].filter(i => i !== null && !bad[i])
+    : [];
+
+  return (
+    <div className="hp" ref={boxRef}>
+      {!curReady && <Loader />}
+      {layers.map(i => (
+        <div key={order[i]} aria-hidden={i !== cur}
+             className={`hs ${i === cur && ready[i] ? 'now' : i === prev ? 'was' : ''} ${i === cur && prev !== null ? 'in' : ''}`}>
+          <Image src={`/images/home/${order[i]}`} alt={i === cur ? 'People at a 3 AM Ideas event' : ''} fill quality={80}
+                 loading="eager" sizes="(max-width: 1023px) 100vw, 70vw" style={{ objectFit: 'cover' }}
+                 onLoad={() => onReady(i)} onError={() => setBad(o => ({ ...o, [i]: true }))} />
+        </div>
+      ))}
+      {canMove && curReady && (
+        <button type="button" className="hs-btn" onClick={() => setStopped(v => !v)}
+                aria-label={stopped ? 'Play photos' : 'Pause photos'}>
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            {stopped ? <path d="M5 3l12 7-12 7z" /> : <path d="M4 3h4v14H4zM12 3h4v14h-4z" />}
+          </svg>
+        </button>
+      )}
+    </div>
+  );
+}
+
+/* One YouTube film. Shows only a picture until it's tapped, so YouTube
+   doesn't slow the page down for people who never press play. */
+function Film({ film, index }) {
+  const [playing, setPlaying] = useState(false);
+  const [thumb, setThumb] = useState('maxresdefault');
+  const name = film.title || `Film ${index + 1}`;
+  return (
+    <figure className={`film ${film.tall ? 'tall' : ''} ${playing ? 'playing' : ''}`}>
+      <div className="filmbox">
+        {playing ? (
+          <iframe src={`https://www.youtube-nocookie.com/embed/${film.id}?autoplay=1&rel=0&playsinline=1`}
+                  title={name} allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+                  referrerPolicy="strict-origin-when-cross-origin" allowFullScreen />
+        ) : (
+          <button type="button" onClick={() => setPlaying(true)} aria-label={`Play ${name}`}>
+            <img src={`https://i.ytimg.com/vi/${film.id}/${thumb}.jpg`} alt="" loading="lazy" decoding="async"
+                 onLoad={(e) => { if (e.currentTarget.naturalWidth <= 120) setThumb('hqdefault'); }}
+                 onError={() => setThumb('hqdefault')} />
+            <span className="play" aria-hidden="true"><svg viewBox="0 0 20 20"><path d="M5 2.5l13 7.5-13 7.5z" /></svg></span>
+          </button>
+        )}
+      </div>
+      {film.title && <figcaption>{film.title}</figcaption>}
+    </figure>
+  );
+}
+
 /* One slide in the fullscreen viewer. Loads only when it's within
    LB_NEAR of the photo on screen, and stays loaded after that. */
 function LbSlide({ filename, index, near }) {
@@ -231,13 +383,15 @@ function pickPopupEvent(events) {
 }
 
 const ABOUT_COPY = [
-  "3 AM is a creative community for people who want to make, explore, experiment and meet people along the way.",
   "We bring people together through filmmaking, music, writing, photography, art, conversations, games and creative chaos.",
-  "You don't need to be an artist. You don't need experience. You don't need to know anyone.",
-  "Just be curious enough to show up.",
-  "Some experiences are free. Some are curated. Some are chaotic. Some are built around making something together. Some are simply about meeting people and doing something different.",
-  "There isn't one way to do 3 AM.",
-  "That's kind of the point.",
+  "There isn't one way to do 3 AM. That's kind of the point.",
+];
+
+const FIRST_TIME = [
+  { q: 'Can I come alone?', a: "Yes. You don't need to know anyone." },
+  { q: 'Do I need experience?', a: "No. You don't need to be an artist, an actor or a filmmaker. Just be curious enough to show up." },
+  { q: 'What happens after I sign up?', a: "We message you on WhatsApp. Broken Camera Crew is invite-only, so we confirm your spot after a vibe check. If we can't take you, we refund your full payment within 48 hours." },
+  { q: 'How do I hear about the next one?', a: 'The full calendar drops on the 1st of every month. The WhatsApp community gets it before anyone else.' },
 ];
 
 const FORMATS = [
@@ -284,6 +438,7 @@ export default function App() {
   const [events, setEvents] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [galleryImages, setGalleryImages] = useState([]);
+  const [galleryDone, setGalleryDone] = useState(false);
   const [month, setMonth] = useState('This month');
   const [clock, setClock] = useState(null);
   const [fallback, setFallback] = useState(null);
@@ -320,7 +475,8 @@ export default function App() {
     fetch('/api/gallery')
       .then(res => res.json())
       .then(data => { if (Array.isArray(data)) setGalleryImages(data); })
-      .catch(err => console.error("Could not load gallery images:", err));
+      .catch(err => console.error("Could not load gallery images:", err))
+      .finally(() => setGalleryDone(true));
   }, []);
 
   // Start loading gallery photos only once the gallery is close to the screen
@@ -429,7 +585,7 @@ export default function App() {
 
   // This-week popup, once per session per event. ?popup=1 forces it for testing.
   useEffect(() => {
-    if (isLoading || !events.length) return;
+    if (!SHOW_POPUP || isLoading || !events.length) return;
     const pick = pickPopupEvent(events);
     if (!pick) return;
 
@@ -517,6 +673,22 @@ export default function App() {
     });
   const homeEvents = upcoming.slice(0, HOME_LIMIT);
   const hiddenCount = upcoming.length - homeEvents.length;
+
+  /* Next event = the soonest one people can still join.
+     Under it: the next date of two others, from DATE_BOXES */
+  const dated = upcoming
+    .map(event => ({ event, day: parseEventDate(event.date), s: parseStatus(event.status), kind: eventKind(event) }))
+    .filter(x => x.day && !x.s.faded);
+  const nextUp = dated[0] || null;
+  const dateBoxes = DATE_BOXES
+    .filter(kind => !nextUp || kind !== nextUp.kind)
+    .map(kind => dated.find(x => x.kind === kind))
+    .filter(Boolean)
+    .slice(0, 2)
+    .sort((a, b) => a.day - b.day);
+  // The headline follows the next event's month, not today's
+  const headMonth = nextUp ? new Intl.DateTimeFormat('en-IN', { month: 'long' }).format(nextUp.day) : month;
+  const showPhotos = !galleryDone || galleryImages.length > 0;
 
   /* Extra cards, depending on how many real events there are */
   let fillers = [];
@@ -646,14 +818,54 @@ export default function App() {
         .tam .clock{font-size:13px;color:#bdbdbd;margin:0}
         .tam .clock b{color:var(--white);font-weight:600}
 
-        /* Hero */
-        .tam .hero{padding-top:40px;padding-bottom:4px;text-align:center;display:flex;flex-direction:column;align-items:center}
+        /* Hero: words and next event, then photos (side by side on desktop) */
+        .tam .hero{border-bottom:2px solid var(--black)}
+        .tam .herotxt{padding:28px 24px 24px}
         .tam .tagline{font-weight:500;color:var(--pink);font-size:16px;margin:0}
-        .tam h1{font-family:var(--display);font-weight:900;font-size:clamp(40px,11vw,150px);line-height:.92;letter-spacing:-.5px;margin:10px 0 14px}
-        .tam .lede{max-width:52ch;font-size:17px;color:#222;margin:0 auto}
+        .tam h1{font-family:var(--display);font-weight:900;font-size:clamp(52px,16vw,96px);line-height:.92;letter-spacing:-.5px;margin:10px 0 14px}
+        .tam .lede{max-width:44ch;font-size:17px;color:#222;margin:0}
+        .tam .nextwrap{margin-top:22px}
+        .tam .next{display:block;border:2px solid var(--black);text-decoration:none;background:var(--white);transition:transform .15s ease, box-shadow .15s ease}
+        .tam .nexttxt{display:block;padding:14px 16px}
+        .tam .nexttxt small{display:block;font-size:14px;font-weight:600}
+        .tam .nexttxt b{display:block;font-family:var(--display);font-weight:900;font-size:36px;line-height:1.05;margin:3px 0 4px;word-break:break-word}
+        .tam .nexttxt span{display:block;font-size:15.5px;line-height:1.4}
+        .tam .nextgo{display:block;text-align:center;padding:14px 20px;background:var(--pink);color:var(--white);font-weight:600;font-size:16px}
+        .tam .next.wait{min-height:172px;border-style:dashed;border-color:#d4d4d4;position:relative}
+        .tam .dateboxes{display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr));grid-auto-flow:column;gap:10px;margin-top:10px}
+        .tam .datebox{display:flex;flex-direction:column;justify-content:space-between;gap:10px;min-height:86px;padding:12px 14px;border:2px solid var(--black);
+          background:var(--white);text-decoration:none;transition:transform .15s ease, box-shadow .15s ease}
+        .tam .datebox b{font-family:var(--display);font-weight:900;font-size:28px;line-height:1}
+        .tam .datebox span{display:flex;justify-content:space-between;font-weight:600;font-size:15.5px;line-height:1.2}
+        @media (hover:hover){ .tam .next:not(.wait):hover,.tam .datebox:hover{transform:translate(-3px,-3px);box-shadow:6px 6px 0 var(--black)} }
+
+        .tam .hp{position:relative;overflow:hidden;background:#f3f3f3;aspect-ratio:4/3;border-top:2px solid var(--black)}
+        .tam .hs{position:absolute;inset:0;overflow:hidden;opacity:0}
+        .tam .hs.was{opacity:1;z-index:1}
+        .tam .hs.now{opacity:1;z-index:2}
+        .tam .hs.in{animation:tamslide .9s cubic-bezier(.16,1,.3,1) both}
+        @keyframes tamslide{from{opacity:0;transform:translateY(36px)}to{opacity:1;transform:none}}
+        .tam .hs-btn{position:absolute;left:16px;bottom:16px;z-index:3;width:44px;height:44px;padding:11px;cursor:pointer;
+          background:var(--black);border:2px solid var(--white);color:var(--white)}
+        .tam .hs-btn svg{display:block;width:100%;height:100%;fill:currentColor}
+
+        @media (min-width:1024px){
+          .tam .hero.withpics{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);min-height:min(calc(100vh - 73px),780px)}
+          .tam .herotxt{padding:36px 40px 36px max(24px, calc((100vw - 1180px) / 2 + 24px));display:flex;flex-direction:column;justify-content:center}
+          .tam h1{font-size:clamp(76px,7.6vw,116px)}
+          .tam .hero:not(.withpics) .herotxt{max-width:900px}
+          .tam .hp{aspect-ratio:auto;border-top:0;border-left:2px solid var(--black)}
+          .tam .next{display:flex;align-items:center;justify-content:space-between}
+          .tam .nextgo{flex:0 0 auto;margin-right:16px}
+          .tam .nexttxt b{font-size:44px}
+          .tam .next.wait{min-height:126px}
+          .tam .dateboxes{gap:14px;margin-top:14px}
+          .tam .datebox{min-height:98px}
+          .tam .datebox b{font-size:34px}
+        }
 
         /* Events section */
-        .tam #event{padding-bottom:56px}
+        .tam #event{padding-top:48px;padding-bottom:56px}
         .tam .events{display:grid;grid-template-columns:repeat(4,1fr);gap:20px;padding:24px 0 0;align-items:stretch}
         .tam .fallnote{text-align:center;margin:22px 0 0;color:var(--grey);font-size:15px}
         .tam .more{display:flex;justify-content:center;margin-top:28px}
@@ -761,18 +973,28 @@ export default function App() {
           .tam .faded:hover{transform:none;box-shadow:none}
         }
 
-        /* Wishlist strip */
-        .tam .wishbox{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;
-          margin-top:32px;border:2px dashed var(--black);padding:20px 22px}
-        .tam .wishbox p{margin:0;font-weight:600;font-size:16px;max-width:46ch}
-        .tam .wishbtn{display:inline-block;padding:13px 22px;font-weight:600;font-size:15px;text-decoration:none;
-          background:var(--pink);border:2px solid var(--pink);color:var(--white);white-space:nowrap}
+        /* Films */
+        .tam .films{background:var(--black);color:var(--white);padding:56px 24px}
+        .tam .films .h2{max-width:1400px;margin:0 auto 26px}
+        .tam .filmrow{display:flex;gap:18px;max-width:1400px;margin:0 auto;align-items:flex-start}
+        .tam .film{margin:0;flex:1.7778 1 0;min-width:0}
+        .tam .film.tall{flex-grow:.5625}
+        .tam .filmbox{position:relative;aspect-ratio:16/9;background:#161616;outline:2px solid var(--white);overflow:hidden}
+        .tam .film.tall .filmbox{aspect-ratio:9/16}
+        .tam .filmbox button{position:absolute;inset:0;width:100%;height:100%;padding:0;border:0;background:none;cursor:pointer;color:inherit}
+        .tam .filmbox button:focus-visible{outline-offset:-6px}
+        .tam .filmbox img,.tam .filmbox iframe{position:absolute;inset:0;width:100%;height:100%;border:0;object-fit:cover;display:block}
+        .tam .play{position:absolute;left:50%;top:50%;width:64px;height:64px;margin:-32px 0 0 -32px;background:var(--pink);display:flex;align-items:center;justify-content:center;transition:transform .15s ease}
+        .tam .play svg{width:28px;height:28px;fill:var(--white)}
+        @media (hover:hover){ .tam .filmbox button:hover .play{transform:scale(1.1)} }
+        .tam .film figcaption{margin-top:12px;font-family:var(--display);font-weight:900;font-size:26px;line-height:1.1}
 
         /* About */
-        .tam .about{border-top:2px solid var(--black);padding-top:60px;padding-bottom:60px;display:grid;grid-template-columns:1fr 1.3fr;gap:48px}
+        .tam .about{border-top:2px solid var(--black);padding-top:60px;padding-bottom:60px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:64px}
+        .tam .about .h2{font-size:clamp(34px,5vw,60px);margin-bottom:22px}
         .tam .h2{font-family:var(--display);font-weight:900;font-size:clamp(34px,6vw,72px);line-height:.92;margin:0}
         .tam .about p{max-width:60ch;margin:0 0 14px;font-size:16px}
-        .tam .formats{margin:26px 0 0;border-top:1px solid var(--black)}
+        .tam .formats{margin:22px 0 0;border-top:1px solid var(--black)}
         .tam .fmt{border-bottom:1px solid var(--black)}
         .tam .fmt > summary{list-style:none;cursor:pointer;display:flex;justify-content:space-between;align-items:center;gap:16px;padding:16px 4px;font-size:16px}
         .tam .fmt > summary::-webkit-details-marker{display:none}
@@ -818,7 +1040,7 @@ export default function App() {
         /* Join */
         .tam .join{border-top:2px solid var(--black);padding-top:56px;padding-bottom:56px;display:flex;justify-content:space-between;align-items:center;gap:24px;flex-wrap:wrap}
         .tam .join p{margin:10px 0 0;max-width:48ch}
-        .tam .btns{display:flex;gap:12px;flex-wrap:nowrap}
+        .tam .btns{display:flex;gap:12px;flex-wrap:wrap}
         .tam .btn{flex:1 1 0;display:inline-block;padding:14px 16px;font-weight:600;font-size:15px;text-decoration:none;border:2px solid var(--black);text-align:center;white-space:nowrap}
         .tam .btn.pink{background:var(--pink);border-color:var(--pink);color:var(--white)}
         .tam .btn.wa{background:var(--black);border-color:var(--black);color:var(--white)}
@@ -867,16 +1089,19 @@ export default function App() {
         @media (max-width:820px){
           .tam .wrap{padding:0 20px}
           .tam .clock{display:none}
-          .tam .wishbox{flex-direction:column;align-items:stretch;margin-top:24px;padding:18px}
-          .tam .wishbtn{text-align:center}
           .tam .bar{padding-top:14px;padding-bottom:14px;min-height:60px;gap:10px}
           .tam .navlinks{gap:16px;font-size:14.5px}
-          .tam .hero{padding-top:28px;padding-bottom:2px}
-          .tam .tagline{font-size:14px}
+          .tam .herotxt{padding:24px 20px 22px}
+          .tam .tagline{font-size:15px}
           .tam h1{margin:8px 0 10px}
-          .tam .lede{font-size:15px;line-height:1.5}
+          .tam .lede{font-size:16px;line-height:1.5}
 
-          .tam #event{padding-bottom:44px}
+          .tam .films{padding:44px 20px}
+          .tam .filmrow{flex-direction:column;gap:20px;align-items:stretch}
+          .tam .film,.tam .film.tall{flex:0 0 auto;width:100%}
+          .tam .film.tall:not(.playing){width:62%}
+
+          .tam #event{padding-top:36px;padding-bottom:44px}
           .tam .events{grid-template-columns:repeat(2,1fr);gap:14px;padding-top:20px}
           .tam .fallnote{font-size:14px;margin-top:18px}
           .tam .more{margin-top:22px}
@@ -898,7 +1123,7 @@ export default function App() {
           .tam .t-festival .badge{top:32px}
           .tam .stamp{font-size:16px;top:10px;right:10px;padding:0 6px;border-width:2px}
 
-          .tam .about{grid-template-columns:1fr;gap:20px;padding-top:44px;padding-bottom:44px}
+          .tam .about{grid-template-columns:minmax(0,1fr);gap:44px;padding-top:44px;padding-bottom:44px}
           .tam .about p{font-size:15.5px}
           .tam .fmt > summary{font-size:15px;padding:14px 4px}
           .tam .fmt-body{font-size:15px;padding:0 4px 18px}
@@ -918,6 +1143,8 @@ export default function App() {
         @media (max-width:380px){ .tam .navlinks{gap:12px;font-size:13.5px} }
         @media (max-width:360px){
           .tam .wrap{padding:0 16px}
+          .tam .herotxt{padding-left:16px;padding-right:16px}
+          .tam .films{padding-left:16px;padding-right:16px}
           .tam .strip{padding:0 16px 8px;scroll-padding:0 16px}
           .tam .events{gap:10px}
           .tam .name{font-size:19px}
@@ -928,6 +1155,8 @@ export default function App() {
         @media (prefers-reduced-motion:reduce){
           html{scroll-behavior:auto}
           .tam .reveal{opacity:1;transform:none;transition:none}
+          .tam .next,.tam .datebox,.tam .play{transition:none}
+          .tam .hs.in{animation:none}
           .tam .card,.tam .skelcard,.tam .top,.tam .shot .lz,.tam .lb-slide .lz{transition:none;animation:none}
           .tam .blink,.tam .lights i,.tam .tri path,.tam .dots i,.tam .pop,.tam .pop-wrap,.tam .lb{animation:none}
           .tam .tri path{stroke-dashoffset:0}
@@ -954,14 +1183,46 @@ export default function App() {
       </header>
 
       <main>
-        <section className="wrap hero">
-          <p className="tagline">Some ideas are too good to sleep on.</p>
-          <h1>{month} at <span className="brand">3 AM</span></h1>
-          <p className="lede">A creative community in Bangalore for people who want to make things, meet people and chase ideas.</p>
+        <section className={`hero ${showPhotos ? 'withpics' : ''}`}>
+          <div className="herotxt">
+            <p className="tagline">Some ideas are too good to sleep on.</p>
+            <h1>{headMonth} at <span className="brand">3 AM</span></h1>
+            <p className="lede">A creative community in Bangalore for people who want to make things, meet people and chase ideas.</p>
+
+            {isLoading && <div className="nextwrap"><div className="next wait"><Loader /></div></div>}
+            {!isLoading && nextUp && (
+              <div className="nextwrap">
+                <Link className="next" href={`/event/${nextUp.event.id.trim()}`}>
+                  <span className="nexttxt">
+                    <small>{nextUpLabel(nextUp.day)}</small>
+                    <b>{nextUp.event.title}</b>
+                    <span>
+                      {[formatDay(nextUp.day), (nextUp.event.time || '').trim(), (nextUp.event.location_main || '').trim(), priceText(nextUp.event)]
+                        .filter(Boolean).join(' · ')}
+                    </span>
+                  </span>
+                  <span className="nextgo">{nextUp.event.button_text || nextUp.s.cta}</span>
+                </Link>
+                {dateBoxes.length > 0 && (
+                  <nav className="dateboxes" aria-label="Other dates">
+                    {dateBoxes.map(x => (
+                      <Link className="datebox" key={x.event.id} href={`/event/${x.event.id.trim()}`}
+                            aria-label={`${x.event.title}, ${formatDay(x.day)}`}>
+                        <b>{x.kind}</b>
+                        <span>{shortDay(x.day)} <i aria-hidden="true">→</i></span>
+                      </Link>
+                    ))}
+                  </nav>
+                )}
+              </div>
+            )}
+          </div>
+          {showPhotos && <HeroPhotos files={galleryImages} paused={anyOverlay} />}
         </section>
 
         <section id="event" aria-label="Upcoming events">
           <div className="wrap">
+            <h2 className="h2">Coming up</h2>
             {isLoading ? (
               <div className="events" aria-busy="true" aria-label="Loading events">
                 {Array.from({ length: HOME_LIMIT }).map((_, i) => (
@@ -1010,13 +1271,17 @@ export default function App() {
                 )}
               </>
             )}
-
-            <div className="wishbox">
-              <p>Not sure which one is for you? Tell us what you like.</p>
-              <Link href="/wishlist" className="wishbtn">Join the wishlist</Link>
-            </div>
           </div>
         </section>
+
+        {FILMS.length > 0 && (
+          <section className="films" aria-label="Films made at our events">
+            <h2 className="h2">Made by strangers.</h2>
+            <div className="filmrow">
+              {FILMS.map((film, i) => <Film key={film.id} film={film} index={i} />)}
+            </div>
+          </section>
+        )}
 
         {galleryImages.length > 0 && (
           <section className="proof">
@@ -1034,8 +1299,19 @@ export default function App() {
         )}
 
         <section id="about-section" className="wrap about reveal" ref={setRef}>
-          <h2 className="h2">What is <span className="brand">3 AM</span>?</h2>
+          <div>
+            <h2 className="h2">First time?</h2>
+            <div className="formats">
+              {FIRST_TIME.map((x, i) => (
+                <details className="fmt" key={x.q} open={i === 0}>
+                  <summary><strong>{x.q}</strong><span className="plus">+</span></summary>
+                  <div className="fmt-body"><p>{x.a}</p></div>
+                </details>
+              ))}
+            </div>
+          </div>
           <div id="values">
+            <h2 className="h2">What is <span className="brand">3 AM</span>?</h2>
             {ABOUT_COPY.map((p, i) => <p key={i}><Pink3AM text={p} /></p>)}
             <div className="formats">
               {FORMATS.map((f) => (
@@ -1056,11 +1332,12 @@ export default function App() {
         <section className="wrap join reveal" ref={setRef}>
           <div>
             <h2 className="h2">Be there for the next one.</h2>
-            <p>The full calendar drops on the 1st of every month. The WhatsApp community gets it before anyone else.</p>
+            <p>The full calendar drops on the 1st of every month. The WhatsApp community gets it before anyone else. Not sure what&apos;s for you? Join the wishlist and tell us what you like.</p>
           </div>
           <div className="btns">
             <a className="btn wa" href={WHATSAPP_URL} target="_blank" rel="noopener noreferrer">Join WhatsApp</a>
-            <Link className="btn pink" href="/event">See all events</Link>
+            {INSTAGRAM_URL && <a className="btn" href={INSTAGRAM_URL} target="_blank" rel="noopener noreferrer">Instagram</a>}
+            <Link className="btn pink" href="/wishlist">Join the wishlist</Link>
           </div>
         </section>
       </main>
@@ -1073,6 +1350,7 @@ export default function App() {
             <small>© {new Date().getFullYear()} 3 AM Ideas, Bangalore</small>
           </div>
           <nav>
+            {INSTAGRAM_URL && <a href={INSTAGRAM_URL} target="_blank" rel="noopener noreferrer">Instagram</a>}
             <Link href="/about">About</Link>
             <Link href="/terms">Terms &amp; Conditions</Link>
             <a href="mailto:wearemusawwir@gmail.com">Contact</a>
