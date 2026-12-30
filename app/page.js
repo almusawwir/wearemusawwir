@@ -27,6 +27,7 @@ const FILMS = [
 const SLIDE_MS = 3000;   // how long each photo stays at the top of the page
 const SLIDE_LIMIT = 10;  // photos used per visit, picked at random
 const SHOW_POPUP = true; // the "This week" popup, web only. Set to false to turn it off
+const PHONE_STYLE = 'old';   // phone only: 'old' = centred title + four cards, 'new' = book-first cards that grow
 const PHONE = '(max-width: 820px)'; // up to this width people get the phone design
 const TOP_SKIP = 30;     // phone: tall photos are shown from this % below their top edge, so heads aren't cut
 const HOLD_MS = 220;     // phone: how long a still finger must rest before a card grows
@@ -1357,6 +1358,18 @@ export default function App() {
         @media (max-width:820px){
           .tam .hero,.tam #event{display:none}
           .tam .pm{display:block;padding-bottom:30px}
+          /* old style */
+          .tam .pmold{padding-bottom:44px}
+          .tam .pmoldhead{padding-top:28px;padding-bottom:2px;text-align:center}
+          .tam .pmoldhead .tagline{font-size:14px}
+          .tam .pmoldhead h1{font-size:clamp(40px,11vw,150px);margin:8px 0 10px}
+          .tam .pmoldhead .lede{font-size:15px;line-height:1.5;max-width:52ch;margin:0 auto}
+          .tam .wishbox{display:flex;flex-direction:column;align-items:stretch;gap:16px;margin-top:24px;border:2px dashed var(--black);padding:18px}
+          .tam .wishbox p{margin:0;font-weight:600;font-size:16px;max-width:46ch}
+          .tam .wishbtn{display:block;text-align:center;padding:13px 22px;font-weight:600;font-size:15px;text-decoration:none;
+            background:var(--pink);border:2px solid var(--pink);color:var(--white);white-space:nowrap}
+
+          /* new style */
           .tam .pmhead{padding:16px 16px 12px}
           .tam .pmhead h1{font-size:clamp(34px,10.4vw,60px);line-height:1;margin:0}
           .tam .pmhead p{margin:5px 0 0;font-size:15px;line-height:1.4}
@@ -1456,7 +1469,50 @@ export default function App() {
       </header>
 
       <main>
-        {/* ── PHONE ONLY: book first ── */}
+        {/* ── PHONE ONLY, old style: centred title + four cards ── */}
+        {PHONE_STYLE === 'old' && (
+          <section className="pm pmold" aria-label="Upcoming events">
+            <div className="wrap pmoldhead">
+              <p className="tagline">Some ideas are too good to sleep on.</p>
+              <h1>{headMonth} at <span className="brand">3 AM</span></h1>
+              <p className="lede">A creative community in Bangalore for people who want to make things, meet people and chase ideas.</p>
+            </div>
+            <div className="wrap">
+              {isLoading ? (
+                <div className="events" aria-busy="true" aria-label="Loading events">
+                  {Array.from({ length: HOME_LIMIT }).map((_, i) => (
+                    <div className="skelcard" key={i} style={{ animationDelay: `${i * 90}ms` }}>
+                      <svg className="tri" viewBox="0 0 46 42" aria-hidden="true">
+                        <path d="M23 3 L43 39 L3 39 Z" pathLength="100" style={{ animationDelay: `${i * 0.22}s` }} />
+                      </svg>
+                      <span className="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <>
+                  {homeEvents.length === 0 && (
+                    <p className="fallnote">Nothing booked yet. Here&apos;s what&apos;s coming up next.</p>
+                  )}
+                  <div className="events">
+                    {homeEvents.map((event, i) => eventCard(event, i))}
+                    {fillerCards()}
+                  </div>
+                  {hiddenCount > 0 && (
+                    <div className="more"><Link href="/event">See all {upcoming.length} events</Link></div>
+                  )}
+                </>
+              )}
+              <div className="wishbox">
+                <p>Not sure which one is for you? Tell us what you like.</p>
+                <Link href="/wishlist" className="wishbtn">Join the wishlist</Link>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* ── PHONE ONLY, new style: book first ── */}
+        {PHONE_STYLE !== 'old' && (
         <section className="pm" aria-label="Upcoming events">
           <div className="pmhead">
             <h1>{headMonth} at <span className="brand">3 AM</span></h1>
@@ -1487,6 +1543,7 @@ export default function App() {
             </>
           )}
         </section>
+        )}
 
         {/* ── WEB ONLY: headline and photos side by side ── */}
         <section className={`hero ${showPhotos ? 'withpics' : ''}`}>
