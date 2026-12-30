@@ -302,7 +302,7 @@ export default function EventClient({ currentEvent, suggestedEvents, targetId })
   const others = sortUpcoming((suggestedEvents || []).filter(e => e.id && !isPastEvent(e))).slice(0, 6);
 
   return (
-    <div className="tam">
+    <div className={`tam ${currentEvent.image_url ? 'split' : ''}`}>
       <style dangerouslySetInnerHTML={{ __html: baseCss }} />
 
       <header className="top">
@@ -343,12 +343,16 @@ export default function EventClient({ currentEvent, suggestedEvents, targetId })
           </div>
           {currentEvent.image_url && (
             <div className="heroimg">
-              <EventImage src={currentEvent.image_url} alt={title} fill priority quality={85}
-                          sizes="100vw" style={{ objectFit: 'cover', width: '100%', height: '100%' }} />
+              <div className="heropin">
+                <EventImage src={currentEvent.image_url} alt={title} fill priority quality={85}
+                            sizes="100vw" style={{ objectFit: 'cover', width: '100%', height: '100%' }} />
+              </div>
             </div>
           )}
         </section>
 
+        {/* Desktop: right column, part 1. Phone: just the next sections */}
+        <div className="col-a">
         {past && (
           <div className="wrap">
             <div className="pastnote">
@@ -358,7 +362,7 @@ export default function EventClient({ currentEvent, suggestedEvents, targetId })
           </div>
         )}
 
-        <section className="wrap block">
+        <section className="wrap block b-date">
           <h2 className="h2">Date &amp; time</h2>
           <div>
             <p className="big">{longDate}</p>
@@ -366,7 +370,7 @@ export default function EventClient({ currentEvent, suggestedEvents, targetId })
           </div>
         </section>
 
-        <section className="wrap block">
+        <section className="wrap block b-loc">
           <h2 className="h2">Location</h2>
           <div>
             <p className="big">{currentEvent.location_main || 'TBA'}</p>
@@ -393,7 +397,9 @@ export default function EventClient({ currentEvent, suggestedEvents, targetId })
           </section>
         )}
 
-        {/* Gallery, right after the description */}
+        </div>
+
+        {/* Gallery: after the description on phone, full width below both columns on desktop */}
         {(galleryImages.length > 0 || hasPlayableVideo) && (
           <section className="block noborder gallery">
             <div className="wrap ghead">
@@ -415,6 +421,8 @@ export default function EventClient({ currentEvent, suggestedEvents, targetId })
           </section>
         )}
 
+        {/* Desktop: right column, part 2 */}
+        <div className="col-b">
         <section className="wrap block">
           <h2 className="h2">Price</h2>
           <div>
@@ -465,8 +473,10 @@ export default function EventClient({ currentEvent, suggestedEvents, targetId })
           </section>
         )}
 
+        </div>
+
         {others.length > 0 && (
-          <section className="block noborder">
+          <section className="block noborder nextup">
             <div className="wrap"><h2 className="h2 wide">Coming up</h2></div>
             <div className="strip">
               {others.map((event) => {
@@ -602,6 +612,7 @@ html{scroll-behavior:smooth}
 .tam .hero h1{font-family:var(--display);font-weight:900;font-size:clamp(44px,11vw,120px);line-height:.94;letter-spacing:-.5px;margin:0;word-break:break-word}
 .tam .tagline{font-size:19px;color:var(--pink);font-weight:500;margin:12px 0 0;max-width:46ch}
 .tam .heroimg{position:relative;width:100%;aspect-ratio:16/9;margin-top:26px;border-top:2px solid var(--black);border-bottom:2px solid var(--black);background:#eee;overflow:hidden}
+.tam .heropin{position:absolute;inset:0}
 .tam .hero.lit .heroimg{border-color:var(--white)}
 
 /* Festival lights */
@@ -767,6 +778,39 @@ button.shot{cursor:zoom-in}
   .tam .sbprice{font-size:26px}
   .tam .sbcta{padding:14px 18px;font-size:15px;flex:1 1 auto;max-width:62%}
   .tam footer nav{gap:16px;margin-top:16px}
+}
+/* ── Desktop only: image fixed on the left, title and details on the right ── */
+@media (min-width:1024px){
+  .tam.split{--headh:72px;--barh:84px}
+  .tam.split .wrap{max-width:none;padding-left:40px;padding-right:40px}
+  .tam.split .top .bar{height:var(--headh);padding-top:0;padding-bottom:0}
+  .tam.split .sb{height:var(--barh);padding-top:0;padding-bottom:0}
+
+  .tam.split main{position:relative;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto auto 1fr auto auto}
+  .tam.split .hero{display:contents}
+  .tam.split .heroimg{grid-area:1/1/4/2;overflow:visible;aspect-ratio:auto;width:auto;margin:0;border:0}
+  .tam.split .heropin{position:sticky;inset:auto;top:var(--headh);overflow:hidden;
+    height:calc(100vh - var(--headh) - var(--barh) - 3px);min-height:420px}
+  .tam.split .hero > .wrap{grid-area:1/2;padding-top:36px;padding-bottom:28px;border-left:2px solid var(--black);border-bottom:1px solid var(--black)}
+  .tam.split .hero h1{font-size:clamp(56px,6.2vw,112px)}
+  .tam.split .hero.lit > .wrap{background:var(--black);color:var(--white);padding-top:56px}
+  .tam.split .lights{grid-area:1/2}
+
+  .tam.split .col-a{grid-area:2/2;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);border-left:2px solid var(--black)}
+  .tam.split .col-a > *{grid-column:1/-1}
+  .tam.split .col-a > .b-date{grid-column:1}
+  .tam.split .col-a > .b-loc{grid-column:2;border-left:1px solid var(--black)}
+  .tam.split .pastnote{margin-bottom:24px}
+  .tam.split .col-a > .wrap:not(.block){border-bottom:1px solid var(--black)}
+  .tam.split .col-b{grid-area:3/2;border-left:2px solid var(--black)}
+  .tam.split .col-b > .block:last-child{border-bottom:0}
+  .tam.split .col-a .block,.tam.split .col-b .block{display:block}
+  .tam.split .col-a .h2,.tam.split .col-b .h2{font-size:26px;margin-bottom:12px}
+
+  .tam.split .gallery{grid-area:4/1/5/3;border-top:2px solid var(--black);border-bottom:0;padding-top:40px;padding-bottom:44px}
+  .tam.split .nextup{grid-area:5/1/6/3;border-top:2px solid var(--black);border-bottom:0;padding-top:40px;padding-bottom:44px}
+  .tam.split .gallery .h2,.tam.split .nextup .h2{font-size:38px}
+  .tam.split .strip{padding-left:40px;padding-right:40px;scroll-padding-left:40px}
 }
 @media (max-width:360px){
   .tam .wrap{padding:0 16px}
