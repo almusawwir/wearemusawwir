@@ -12,6 +12,8 @@ const SITE = "https://3amideas.club";
 const EAGER_COUNT = 3;      // photos loaded as soon as the gallery is near
 const AHEAD_PX = 700;       // how far ahead (sideways) to start loading ≈ 2 photos
 const LB_NEAR = 2;          // fullscreen viewer: load this many either side
+const SLIDE_MS = 3000;       // desktop left side: how long each photo stays
+const SLIDE_VIDEO_MAX = 15000; // a video plays once through, up to this long
 const DESC_PREVIEW = 200;   // characters of description shown before "See more"
 
 /* Only direct video files can play in the browser's video player */
@@ -120,6 +122,125 @@ function VideoShot({ src, active }) {
       {active && (
         <video src={src} className="lz" autoPlay loop muted playsInline preload="metadata"
                onLoadedData={() => setReady(true)} onError={() => setFailed(true)} />
+      )}
+    </div>
+  );
+}
+
+/* Desktop left side: the event image first, then the gallery in random order.
+   Photos fill the box (cropped, never stretched). The video is shown whole.
+   Phones, and people who turned off animations, only get the event image,
+   and nothing extra is downloaded for them. */
+function HeroSlides({ cover, title, photos, video, paused }) {
+  const boxRef = useRef(null);
+  const videoRef = useRef(null);
+  const shownAt = useRef(0);
+  const videoMs = useRef(SLIDE_VIDEO_MAX);
+  const [slides, setSlides] = useState([]);          // empty = just the event image
+  const [pos, setPos] = useState({ cur: 0, prev: null });
+  const [ready, setReady] = useState({});
+  const [bad, setBad] = useState({});
+  const [stopped, setStopped] = useState(false);
+  const [inView, setInView] = useState(true);
+  const mediaKey = [...photos, video].join('|');
+
+  // Switch on only for desktop screens with animations allowed
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width:1024px) and (prefers-reduced-motion:no-preference)');
+    const setup = () => {
+      const list = photos.filter(p => p !== cover).map(src => ({ src }));
+      if (video) list.push({ src: video, isVideo: true });
+      for (let i = list.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [list[i], list[j]] = [list[j], list[i]];
+      }
+      setPos({ cur: 0, prev: null });
+      setReady({});
+      setBad({});
+      shownAt.current = Date.now();
+      setSlides(mq.matches && list.length ? [{ src: cover }, ...list] : []);
+    };
+    setup();
+    mq.addEventListener('change', setup);
+    return () => mq.removeEventListener('change', setup);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cover, mediaKey]);
+
+  // Rest while the photo is scrolled out of sight
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    const io = new IntersectionObserver(([e]) => setInView(e.isIntersecting));
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+
+  const { cur, prev } = pos;
+  let next = cur;
+  for (let i = 1; i < slides.length; i++) {
+    const n = (cur + i) % slides.length;
+    if (!bad[n]) { next = n; break; }
+  }
+  const canMove = slides.length > 1 && next !== cur;
+  const running = canMove && !stopped && !paused && inView;
+  const nextReady = !!ready[next];
+  const curIsVideo = !!(slides[cur] && slides[cur].isVideo);
+
+  // Move on only when the next one has finished loading, so there's never a blank
+  useEffect(() => {
+    if (!running || !nextReady) return;
+    const hold = curIsVideo ? videoMs.current : SLIDE_MS;
+    const wait = Math.max(0, hold - (Date.now() - shownAt.current));
+    const id = setTimeout(() => {
+      shownAt.current = Date.now();
+      setPos({ cur: next, prev: cur });
+    }, wait);
+    return () => clearTimeout(id);
+  }, [running, nextReady, curIsVideo, cur, next]);
+
+  // The video plays only while it's the one on show
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v) return;
+    v.muted = true;
+    if (curIsVideo && !stopped && !paused && inView) v.play().catch(() => {});
+    else v.pause();
+  }, [curIsVideo, stopped, paused, inView, cur]);
+
+  const markReady = (i) => setReady(o => (o[i] ? o : { ...o, [i]: true }));
+  const markBad = (i) => setBad(o => (o[i] ? o : { ...o, [i]: true }));
+  // Only three are ever on the page: the last one, this one and the next one
+  const layers = slides.length > 1 ? [...new Set([prev, cur, next])].filter(i => i !== null && !bad[i]) : [];
+
+  return (
+    <div className="heropin" ref={boxRef}>
+      <EventImage src={cover} alt={title} fill priority quality={85}
+                  sizes="100vw" style={{ objectFit: 'cover', width: '100%', height: '100%' }} />
+      {layers.map(i => (
+        <div key={i} aria-hidden="true"
+             className={`hs ${i === cur ? 'now' : i === prev ? 'was' : ''} ${i === cur && prev !== null ? 'in' : ''} ${slides[i].isVideo ? 'isvid' : ''}`}>
+          {slides[i].isVideo ? (
+            <video ref={videoRef} src={slides[i].src} muted loop playsInline preload="auto"
+                   onLoadedData={(e) => {
+                     const d = e.currentTarget.duration;
+                     videoMs.current = d && isFinite(d) ? Math.min(Math.max(d * 1000, SLIDE_MS), SLIDE_VIDEO_MAX) : SLIDE_VIDEO_MAX;
+                     markReady(i);
+                   }}
+                   onError={() => markBad(i)} />
+          ) : (
+            <EventImage src={slides[i].src} alt="" fill quality={85} sizes="75vw"
+                        style={{ objectFit: 'cover', width: '100%', height: '100%' }}
+                        onLoad={() => markReady(i)} onError={() => markBad(i)} />
+          )}
+        </div>
+      ))}
+      {canMove && (
+        <button type="button" className="hs-btn" onClick={() => setStopped(v => !v)}
+                aria-label={stopped ? 'Play photos' : 'Pause photos'}>
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            {stopped ? <path d="M5 3l12 7-12 7z" /> : <path d="M4 3h4v14H4zM12 3h4v14h-4z" />}
+          </svg>
+        </button>
       )}
     </div>
   );
@@ -343,10 +464,8 @@ export default function EventClient({ currentEvent, suggestedEvents, targetId })
           </div>
           {currentEvent.image_url && (
             <div className="heroimg">
-              <div className="heropin">
-                <EventImage src={currentEvent.image_url} alt={title} fill priority quality={85}
-                            sizes="100vw" style={{ objectFit: 'cover', width: '100%', height: '100%' }} />
-              </div>
+              <HeroSlides cover={currentEvent.image_url} title={title} photos={galleryImages}
+                          video={hasPlayableVideo ? videoSrc : ''} paused={anyOverlay} />
             </div>
           )}
         </section>
@@ -613,6 +732,16 @@ html{scroll-behavior:smooth}
 .tam .tagline{font-size:19px;color:var(--pink);font-weight:500;margin:12px 0 0;max-width:46ch}
 .tam .heroimg{position:relative;width:100%;aspect-ratio:16/9;margin-top:26px;border-top:2px solid var(--black);border-bottom:2px solid var(--black);background:#eee;overflow:hidden}
 .tam .heropin{position:absolute;inset:0}
+.tam .hs{position:absolute;inset:0;overflow:hidden;opacity:0;z-index:0}
+.tam .hs.was{opacity:1;z-index:1}
+.tam .hs.now{opacity:1;z-index:2}
+.tam .hs.in{animation:tamslide .9s cubic-bezier(.16,1,.3,1) both}
+@keyframes tamslide{from{opacity:0;transform:translateY(36px)}to{opacity:1;transform:none}}
+.tam .hs.isvid{background:var(--black)}
+.tam .hs video{display:block;width:100%;height:100%;object-fit:contain}
+.tam .hs-btn{position:absolute;left:16px;bottom:16px;z-index:3;width:44px;height:44px;padding:11px;cursor:pointer;
+  background:var(--black);border:2px solid var(--white);color:var(--white)}
+.tam .hs-btn svg{display:block;width:100%;height:100%;fill:currentColor}
 .tam .hero.lit .heroimg{border-color:var(--white)}
 
 /* Festival lights */
